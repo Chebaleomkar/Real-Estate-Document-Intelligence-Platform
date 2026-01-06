@@ -119,6 +119,8 @@ def apply_filters(
     """
     Apply structured filters to search results.
     
+    Handles both nested and flattened metadata structures.
+    
     Args:
         properties: List of property dictionaries
         filters: Filter criteria from parse_search_query
@@ -131,63 +133,86 @@ def apply_filters(
     for prop in properties:
         include = True
         
-        # Get metadata from property
+        # Get metadata from property (handle different structures)
         metadata = prop.get('metadata', prop.get('extracted_data', prop))
         
+        # Helper to get value from nested or flattened metadata
+        def get_value(nested_key: str, flat_key: str):
+            """Get value from either nested dict or flat key."""
+            # Try nested first
+            keys = nested_key.split('.')
+            val = metadata
+            for k in keys:
+                if isinstance(val, dict):
+                    val = val.get(k)
+                else:
+                    val = None
+                    break
+            if val is not None:
+                return val
+            # Try flattened key
+            return metadata.get(flat_key)
+        
         # Filter by bedrooms
-        if 'bedrooms' in filters:
-            prop_bedrooms = metadata.get('bedrooms')
-            if prop_bedrooms != filters['bedrooms']:
+        if 'bedrooms' in filters and include:
+            prop_bedrooms = get_value('bedrooms', 'bedrooms')
+            # Handle string or int
+            if prop_bedrooms is not None:
+                try:
+                    prop_bedrooms = int(prop_bedrooms)
+                except (ValueError, TypeError):
+                    prop_bedrooms = None
+            if prop_bedrooms is None or prop_bedrooms != filters['bedrooms']:
                 include = False
         
         # Filter by max price
         if 'max_price' in filters and include:
-            price_data = metadata.get('price', {})
-            if isinstance(price_data, dict):
-                prop_price = price_data.get('value')
-            else:
-                prop_price = metadata.get('price_value')
-            
-            if prop_price and prop_price > filters['max_price']:
-                include = False
+            prop_price = get_value('price.value', 'price_value')
+            if prop_price is not None:
+                try:
+                    prop_price = float(prop_price)
+                    if prop_price > filters['max_price']:
+                        include = False
+                except (ValueError, TypeError):
+                    pass  # Can't filter, keep the result
         
         # Filter by min price
         if 'min_price' in filters and include:
-            price_data = metadata.get('price', {})
-            if isinstance(price_data, dict):
-                prop_price = price_data.get('value')
-            else:
-                prop_price = metadata.get('price_value')
-            
-            if prop_price and prop_price < filters['min_price']:
-                include = False
+            prop_price = get_value('price.value', 'price_value')
+            if prop_price is not None:
+                try:
+                    prop_price = float(prop_price)
+                    if prop_price < filters['min_price']:
+                        include = False
+                except (ValueError, TypeError):
+                    pass  # Can't filter, keep the result
         
         # Filter by property type
         if 'property_type' in filters and include:
-            prop_type = metadata.get('property_type', '').lower()
-            if prop_type != filters['property_type'].lower():
+            prop_type = get_value('property_type', 'property_type')
+            if prop_type:
+                prop_type_lower = str(prop_type).lower()
+                if prop_type_lower != filters['property_type'].lower():
+                    include = False
+            else:
                 include = False
         
         # Filter by city
         if 'city' in filters and include:
-            location = metadata.get('location', {})
-            if isinstance(location, dict):
-                prop_city = location.get('city', '')
+            prop_city = get_value('location.city', 'location_city')
+            if prop_city:
+                if str(prop_city).lower() != filters['city'].lower():
+                    include = False
             else:
-                prop_city = metadata.get('location_city', '')
-            
-            if prop_city.lower() != filters['city'].lower():
                 include = False
         
         # Filter by area
         if 'area' in filters and include:
-            location = metadata.get('location', {})
-            if isinstance(location, dict):
-                prop_area = location.get('area', '')
+            prop_area = get_value('location.area', 'location_area')
+            if prop_area:
+                if filters['area'].lower() not in str(prop_area).lower():
+                    include = False
             else:
-                prop_area = metadata.get('location_area', '')
-            
-            if filters['area'].lower() not in prop_area.lower():
                 include = False
         
         if include:
